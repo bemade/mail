@@ -229,6 +229,48 @@ Test Template<br></p>""",
         self.assertEqual(len(message.notified_partner_ids), 4)
         self.assertEqual(len(message.notification_ids), 4)
 
+    def test_recipient_email_with_uppercase_is_sent(self):
+        """An address with uppercase letters must not be rejected as invalid.
+
+        Odoo only sends to the addresses of its normalized (lowercase)
+        ``send_validated_to`` list, and the check is case-sensitive. The To/Cc
+        headers rewritten by this module must therefore carry the normalized
+        address, like core's own headers, or the email fails silently as
+        ``mail_email_invalid``.
+        """
+        partner_upper = self.env["res.partner"].create(
+            {"name": "Claude Boucher", "email": "CBoucher@Example.com"}
+        )
+        partner_cc_upper = self.env["res.partner"].create(
+            {"name": "Anne Copie", "email": "Anne.Copie@Example.com"}
+        )
+        form = self.open_mail_composer_form()
+        composer = form.save()
+        composer.partner_ids = partner_upper
+        composer.partner_cc_ids = partner_cc_upper
+
+        with self.mock_mail_gateway():
+            composer._action_send_mail()
+
+        message = self.test_record.message_ids[0]
+        mail = message.mail_ids
+        self.assertEqual(mail.state, "sent", mail.failure_reason)
+        self.assertEqual(
+            sorted(rcpt for m in self.emails for rcpt in m["smtp_to_list"]),
+            ["anne.copie@example.com", "cboucher@example.com"],
+        )
+        for notif in message.notification_ids:
+            self.assertEqual(
+                notif.notification_status,
+                "sent",
+                f"{notif.res_partner_id.email}: {notif.failure_type}",
+            )
+        # Every copy shows the same To/Cc headers, with the normalized address
+        self.assertEqual(len(self._mails), 2)
+        for m in self._mails:
+            self.assertEqual(m["email_to"], ['"Claude Boucher" <cboucher@example.com>'])
+            self.assertEqual(m["email_cc"], '"Anne Copie" <anne.copie@example.com>')
+
     def test_mail_without_cc_bcc(self):
         self.set_company()
         form = self.open_mail_composer_form()

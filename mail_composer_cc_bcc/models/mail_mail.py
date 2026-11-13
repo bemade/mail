@@ -7,8 +7,24 @@ from odoo import fields, models, tools
 from odoo.addons.base.models.ir_mail_server import extract_rfc2822_addresses
 
 
+def normalized_emails(partner):
+    """Normalized (lowercase) addresses of the partner, as core sends them.
+
+    Core only sends to the addresses of its normalized ``send_validated_to``
+    list, and the check is case-sensitive: a header carrying the raw
+    ``CBoucher@example.com`` matches nothing and the email fails as
+    ``mail_email_invalid``. Fall back on the raw address, like core.
+    """
+    return tools.mail.email_normalize_all(partner.email) or [partner.email]
+
+
 def format_emails(partners):
-    return [tools.formataddr((p.name or "", p.email)) for p in partners if p.email]
+    return [
+        tools.formataddr((p.name or "", email))
+        for p in partners
+        if p.email
+        for email in normalized_emails(p)
+    ]
 
 
 def format_emails_raw(partners):
@@ -46,7 +62,12 @@ class MailMail(models.Model):
         email_to = format_emails(partner_to)
         email_to_raw = format_emails_raw(partner_to)
         email_cc = format_emails_str(self.recipient_cc_ids)
-        email_bcc = [r.email for r in self.recipient_bcc_ids if r.email]
+        email_bcc = [
+            email
+            for r in self.recipient_bcc_ids
+            if r.email
+            for email in normalized_emails(r)
+        ]
 
         # Collect recipients (RCPT TO) and update all emails
         # with the same To, Cc headers (to be shown by email client as users expect)
